@@ -1,8 +1,6 @@
 import { WebSocketServer } from 'ws';
 import { randomInt, randomUUID } from 'node:crypto';
 import http from 'node:http';
-import { WebSocketServer } from 'ws';
-import { randomInt, randomUUID } from 'node:crypto';
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
