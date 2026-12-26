@@ -10,18 +10,20 @@ function injectStyles() {
   style.textContent = `
     #poker-prompt {
       position: fixed;
-      bottom: 34px;
+      bottom: 108px;
       left: 50%;
       transform: translateX(-50%);
       padding: 10px 20px;
       border-radius: 999px;
-      background: rgba(15, 22, 18, 0.88);
-      border: 1px solid rgba(253, 224, 71, 0.6);
+      background: rgba(15, 22, 18, 0.92);
+      border: 1.5px solid rgba(253, 224, 71, 0.75);
       color: #f8fafc;
-      font: 600 13px/1.2 system-ui, sans-serif;
+      font: 700 13px/1.2 system-ui, sans-serif;
       display: none;
-      z-index: 15;
-      pointer-events: none;
+      z-index: 16;
+      pointer-events: auto;
+      cursor: pointer;
+      touch-action: manipulation;
       box-shadow: 0 8px 24px rgba(0,0,0,0.4);
     }
     #pk-turn-vignette {
@@ -440,6 +442,39 @@ function injectStyles() {
   }
   .pk-pee-btn:hover { transform: scale(1.06); filter: brightness(1.12); }
   .pk-pee-btn.cooldown { opacity: 0.5; pointer-events: none; }
+  @media (max-width: 820px) {
+      #poker-overlay { padding: 6px; }
+      .pk-top { padding: 5px 8px; gap: 5px; }
+      .pk-badges { font-size: 11px; gap: 4px; }
+      .pk-pill { padding: 3px 7px; }
+      .pk-btn { padding: 6px 8px; font-size: 11px; }
+      .pk-vol { width: 48px; }
+      .pk-seats-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        justify-content: flex-start;
+        padding-bottom: 2px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .pk-seat-chip { min-width: 112px; flex: 0 0 auto; padding: 4px 8px; font-size: 10.5px; }
+      #pk-turn-banner { top: 96px; min-width: 210px; font-size: 12px; }
+      .pk-emote-bar { max-width: 100%; overflow-x: auto; padding: 4px 8px; }
+      .pk-emote-btn { width: 30px; height: 30px; font-size: 15px; flex: 0 0 auto; }
+      .pk-bottom { grid-template-columns: 1fr 1fr; gap: 6px; }
+      .pk-bottom > :nth-child(2) { grid-column: 1 / -1; order: -1; }
+      .pk-cardbox { padding: 7px 8px; gap: 4px; }
+      .pk-cards-row { min-height: 40px; gap: 4px; }
+      .pk-card { width: 30px; height: 42px; font-size: 12px; }
+      .pk-chat-log { height: 42px; font-size: 10.5px; }
+      .pk-input { font-size: 16px; padding: 5px 8px; }
+      .pk-hint { display: none !important; }
+    }
+    @media (max-height: 500px) and (pointer: coarse) {
+      .pk-bottom { grid-template-columns: minmax(120px, 0.85fr) minmax(240px, 2fr) minmax(140px, 1fr); }
+      .pk-bottom > :nth-child(2) { grid-column: auto; order: 0; }
+      .pk-chat-log { height: 36px; }
+      #pk-turn-banner { top: 76px; }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -471,8 +506,10 @@ const STAGE_LABEL = {
 export function createPokerUI(callbacks, initialAudio = { bgm: true, sfx: true, volume: 0.55 }) {
   injectStyles();
 
-  const prompt = el('div', '', 'Tekan E — Duduk Lesehan Main Poker');
+  
+ const prompt = el('div', '', 'Tekan E / Ketuk — Duduk Lesehan Main Poker');
   prompt.id = 'poker-prompt';
+  prompt.addEventListener('click', () => callbacks.onPromptClick?.());
   document.body.appendChild(prompt);
 
   const vignette = el('div', '');

@@ -138,7 +138,9 @@ function triggerPrank({ targetSeat, prank }) {
       onVolumeChange: (v) => audio.setVolume(v),
       onEmote: (emoji) => triggerEmote(emoji),
       onPrank: (payload) => triggerPrank(payload),
-      onPrank: (payload) => triggerPrank(payload),
+      onPromptClick: () => {
+        if (!seated && playerRef) sitDown();
+      },
     onQuickPee: () => {
       if (!latestState || latestState.mySeat < 0) return;
       const my = latestState.mySeat;
