@@ -5,8 +5,8 @@ export function getDefaultWsUrl() {
   } catch {
     // ignore storage errors
   }
-  if (import.meta.env?.VITE_POKER_WS_URL) {
-    return import.meta.env.VITE_POKER_WS_URL;
+  if (import.meta.env?.POKER_WS_URL) {
+    return import.meta.env.POKER_WS_URL;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.hostname || 'localhost';
