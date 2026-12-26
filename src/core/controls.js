@@ -7,9 +7,10 @@ function isTyping() {
   return tag === 'INPUT' || tag === 'TEXTAREA';
 }
 
-export function createPlayerControls(camera, domElement, extraColliders = []) {
+export function createPlayerControls(camera, domElement, extraColliders = [], options = {}) {
   const controls = new PointerLockControls(camera, domElement);
   const colliders = [...getWallColliders(), ...extraColliders];
+  const { onStep } = options;
 
   const blocker = document.getElementById('blocker');
   const crosshair = document.getElementById('crosshair');
@@ -32,7 +33,11 @@ export function createPlayerControls(camera, domElement, extraColliders = []) {
     LAYOUT.player.spawn.z
   );
 
-  // Set posisi & arah awal pemain
+  // Pelacak siklus langkah kaki
+  let stepAccum = 0;
+  let stepCooldown = 0;
+  let wasMoving = false;
+
   camera.position.set(
     LAYOUT.player.spawn.x,
     LAYOUT.player.eyeHeight,
@@ -49,12 +54,18 @@ export function createPlayerControls(camera, domElement, extraColliders = []) {
     if (crosshair) crosshair.style.display = isLocked && !sitMode ? 'block' : 'none';
   }
 
+  function resetStepState() {
+    stepAccum = 0;
+    wasMoving = false;
+  }
+
   controls.addEventListener('lock', () => {
     setLockedUI(true);
   });
 
   controls.addEventListener('unlock', () => {
     setLockedUI(false);
+    resetStepState();
     Object.keys(keys).forEach((k) => { keys[k] = false; });
   });
 
@@ -95,6 +106,14 @@ export function createPlayerControls(camera, domElement, extraColliders = []) {
     return false;
   }
 
+  function getSurface(pos) {
+    if (pos.z < LAYOUT.wall34.zCenter) return 'outdoor';
+    if (pos.z < LAYOUT.wall23.zCenter && pos.x < LAYOUT.room3.bathDividerX) {
+      return 'wet';
+    }
+    return 'tile';
+  }
+
   function updateRoomLabel(pos) {
     if (!roomHud) return;
     let label = 'Ruang 1 — Depan';
@@ -116,6 +135,7 @@ export function createPlayerControls(camera, domElement, extraColliders = []) {
       sitMode = true;
       sitTargetPos.copy(pos);
       sitTargetLook.copy(lookAt);
+      resetStepState();
       Object.keys(keys).forEach((k) => { keys[k] = false; });
       if (controls.isLocked) controls.unlock();
       if (blocker) blocker.style.display = 'none';
@@ -137,6 +157,7 @@ export function createPlayerControls(camera, domElement, extraColliders = []) {
 
   function update(delta) {
     const obj = controls.object;
+    if (stepCooldown > 0) stepCooldown = Math.max(0, stepCooldown - delta);
 
     if (sitMode) {
       obj.position.lerp(sitTargetPos, Math.min(1, delta * 8));
@@ -159,14 +180,40 @@ export function createPlayerControls(camera, domElement, extraColliders = []) {
       if (keys.right) moveVec.add(rightVec);
       if (keys.left) moveVec.sub(rightVec);
 
+      let moved = 0;
       if (moveVec.lengthSq() > 0) {
         moveVec.normalize().multiplyScalar(speed * delta);
         const r = LAYOUT.player.radius;
-        const nextX = obj.position.x + moveVec.x;
-        const nextZ = obj.position.z + moveVec.z;
+        const prevX = obj.position.x;
+        const prevZ = obj.position.z;
+        const nextX = prevX + moveVec.x;
+        const nextZ = prevZ + moveVec.z;
 
-        if (!hitsCollider(nextX, obj.position.z, r)) obj.position.x = nextX;
+        if (!hitsCollider(nextX, prevZ, r)) obj.position.x = nextX;
         if (!hitsCollider(obj.position.x, nextZ, r)) obj.position.z = nextZ;
+
+        moved = Math.hypot(obj.position.x - prevX, obj.position.z - prevZ);
+      }
+
+      if (onStep) {
+        const stride = keys.crouch ? 0.78 : 0.95;
+        const minGap = keys.crouch ? 0.34 : 0.24;
+
+        if (moved > 0.0005) {
+          if (!wasMoving) {
+            stepAccum = Math.max(stepAccum, stride * 0.78);
+            wasMoving = true;
+          }
+          stepAccum += moved;
+          if (stepAccum >= stride && stepCooldown <= 0) {
+            stepAccum %= stride;
+            stepCooldown = minGap;
+            onStep(getSurface(obj.position), keys.crouch);
+          }
+        } else {
+          wasMoving = false;
+          stepAccum = Math.min(stepAccum, stride * 0.5);
+        }
       }
 
       const targetEyeY = keys.crouch

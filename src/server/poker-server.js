@@ -13,6 +13,13 @@ const RUNOUT_MS = 700;
 const BOT_DELAY_MS = 850;
 const AVATAR_COLORS = ['#3b82f6', '#ef4444', '#10b981', '#f59e0b'];
 const BOT_NAMES = ['Budi (Bot)', 'Raka (Bot)', 'Dika (Bot)', 'Tomi (Bot)'];
+const TURN_DURATION_MS = 25000;
+const EMOTE_COOLDOWN_MS = 1200;
+const EMOTE_TTL_MS = 5000;
+const ALLOWED_EMOTES = new Set(['😂', '🔥', '👏', '😱', '😭', '😎']);
+const PRANK_COOLDOWN_MS = 1800;
+const PRANK_TTL_MS = 5000;
+const ALLOWED_PRANKS = new Set(['gallon', 'sandal', 'water', 'pee']);
 
 const rooms = new Map();
 
@@ -160,19 +167,33 @@ function getOrCreateRoom(code) {
       statusMessage: 'Menunggu minimal 2 pemain untuk mulai.',
       winners: [],
       chat: [],
+      recentEmotes: [],
       botTimer: null,
+      turnTimer: null,
+      turnDeadline: 0,
+      turnDurationMs: TURN_DURATION_MS,
       showdownTimer: null,
       runoutTimer: null,
+      recentPranks: [],
     });
   }
   return rooms.get(code);
 }
 
-function clearTimers(room) {
+function clearActionTimers(room) {
   if (room.botTimer) {
     clearTimeout(room.botTimer);
     room.botTimer = null;
   }
+  if (room.turnTimer) {
+    clearTimeout(room.turnTimer);
+    room.turnTimer = null;
+  }
+  room.turnDeadline = 0;
+}
+
+function clearTimers(room) {
+  clearActionTimers(room);
   if (room.showdownTimer) {
     clearTimeout(room.showdownTimer);
     room.showdownTimer = null;
@@ -223,6 +244,7 @@ function sendJson(ws, payload) {
 function buildClientState(room, clientId) {
   const mySeat = findSeatByClient(room, clientId);
   const revealAll = room.stage === 'showdown';
+  const now = Date.now();
 
   const seats = room.seats.map((p, idx) => {
     if (!p) return null;
@@ -274,6 +296,8 @@ function buildClientState(room, clientId) {
     smallBlind: SMALL_BLIND,
     dealerSeat: room.dealerSeat,
     turnSeat: room.turnSeat,
+    turnDeadline: room.turnDeadline,
+    turnDurationMs: room.turnDurationMs,
     handNumber: room.handNumber,
     statusMessage: room.statusMessage,
     community: room.community,
@@ -281,6 +305,8 @@ function buildClientState(room, clientId) {
     mySeat,
     seats,
     chat: room.chat.slice(-20),
+    recentEmotes: (room.recentEmotes || []).filter((e) => now - e.ts < EMOTE_TTL_MS),
+    recentPranks: (room.recentPranks || []).filter((pr) => now - pr.ts < PRANK_TTL_MS),
     actionInfo: isMyTurn
       ? {
           canCheck: toCall === 0,
@@ -325,11 +351,55 @@ function commitChips(room, seatIndex, amount, label) {
   return actual;
 }
 
+function scheduleTurnTimer(room) {
+  if (room.turnTimer) {
+    clearTimeout(room.turnTimer);
+    room.turnTimer = null;
+  }
+  if (room.stage === 'waiting' || room.stage === 'showdown' || room.turnSeat < 0) {
+    room.turnDeadline = 0;
+    return;
+  }
+  const seat = room.seats[room.turnSeat];
+  if (!seat || seat.isBot || seat.folded || seat.allIn) {
+    room.turnDeadline = 0;
+    return;
+  }
+
+  room.turnDeadline = Date.now() + TURN_DURATION_MS;
+  const expectedHand = room.handNumber;
+  const expectedStage = room.stage;
+  const expectedSeat = room.turnSeat;
+
+  room.turnTimer = setTimeout(() => {
+    room.turnTimer = null;
+    if (rooms.get(room.code) !== room) return;
+    if (
+      room.handNumber !== expectedHand ||
+      room.stage !== expectedStage ||
+      room.turnSeat !== expectedSeat
+    ) {
+      return;
+    }
+    const current = room.seats[expectedSeat];
+    if (!current || !current.inHand || current.folded || current.allIn) return;
+
+    const canCheck = (room.currentBet || 0) <= (current.currentBet || 0);
+    pushChat(
+      room,
+      'Sistem',
+      `${current.name} habis waktu — ${canCheck ? 'auto check' : 'auto fold'}.`
+    );
+    handlePlayerAction(room, expectedSeat, canCheck ? 'check' : 'fold');
+  }, TURN_DURATION_MS);
+}
+
 function finishHandToWaiting(room) {
   clearTimers(room);
   room.stage = 'waiting';
   room.turnSeat = -1;
   room.currentBet = 0;
+  room.recentPranks = [];
   for (const p of room.seats) {
     if (!p) continue;
     p.inHand = false;
@@ -479,6 +549,7 @@ function scheduleBotIfNeeded(room) {
 
   room.botTimer = setTimeout(() => {
     room.botTimer = null;
+    if (rooms.get(room.code) !== room) return;
     if (room.stage === 'waiting' || room.stage === 'showdown') return;
     const current = room.seats[room.turnSeat];
     if (!current || !current.isBot) return;
@@ -529,10 +600,7 @@ function scheduleBotIfNeeded(room) {
 }
 
 function advanceStreet(room) {
-  if (room.botTimer) {
-    clearTimeout(room.botTimer);
-    room.botTimer = null;
-  }
+  clearActionTimers(room);
 
   if (room.stage === 'preflop') {
     room.community.push(room.deck.pop(), room.deck.pop(), room.deck.pop());
@@ -576,11 +644,14 @@ function advanceStreet(room) {
     room.dealerSeat,
     (p) => p.inHand && !p.folded && !p.allIn
   );
+  scheduleTurnTimer(room);
   broadcastRoom(room);
   scheduleBotIfNeeded(room);
 }
 
 function checkProgression(room, lastActorSeat) {
+  clearActionTimers(room);
+
   const nonFolded = getNonFoldedSeats(room);
   if (nonFolded.length === 1) {
     resolveSingleWinner(room, nonFolded[0]);
@@ -617,6 +688,7 @@ function checkProgression(room, lastActorSeat) {
     lastActorSeat,
     (p) => p.inHand && !p.folded && !p.allIn
   );
+  scheduleTurnTimer(room);
   broadcastRoom(room);
   scheduleBotIfNeeded(room);
 }
@@ -699,6 +771,7 @@ function startHand(room) {
   }
 
   room.turnSeat = firstActor;
+  scheduleTurnTimer(room);
   broadcastRoom(room);
   scheduleBotIfNeeded(room);
 }
@@ -898,6 +971,7 @@ wss.on('connection', (ws) => {
           acted: false,
           lastAction: '',
           revealedHandName: '',
+          lastEmoteAt: 0,
         };
         pushChat(room, 'Sistem', `${name} duduk di Kursi ${targetSeat + 1}.`);
       } else {
@@ -935,6 +1009,7 @@ wss.on('connection', (ws) => {
         acted: false,
         lastAction: '',
         revealedHandName: '',
+        lastEmoteAt: 0,
       };
       pushChat(room, 'Sistem', `${ws.playerName} duduk di Kursi ${target + 1}.`);
       broadcastRoom(room);
@@ -964,6 +1039,7 @@ wss.on('connection', (ws) => {
         acted: false,
         lastAction: '',
         revealedHandName: '',
+        lastEmoteAt: 0,
       };
       pushChat(room, 'Sistem', `${room.seats[empty].name} ikut duduk.`);
       broadcastRoom(room);
@@ -983,6 +1059,67 @@ wss.on('connection', (ws) => {
       }
     } else if (msg.type === 'action') {
       if (mySeat >= 0) handlePlayerAction(room, mySeat, msg.action, msg.raiseTo);
+    } else if (msg.type === 'emote') {
+      if (mySeat < 0) return;
+      const emoji = String(msg.emoji || '').trim();
+      if (!ALLOWED_EMOTES.has(emoji)) return;
+      const seat = room.seats[mySeat];
+      const now = Date.now();
+      if (!seat || (seat.lastEmoteAt && now - seat.lastEmoteAt < EMOTE_COOLDOWN_MS)) return;
+      seat.lastEmoteAt = now;
+      room.recentEmotes = (room.recentEmotes || []).filter((e) => now - e.ts < EMOTE_TTL_MS);
+      room.recentEmotes.push({
+        id: sanitizeText(msg.id, 48) || `srv_${now}_${randomInt(1000, 9999)}`,
+        seatIndex: mySeat,
+        emoji,
+        name: seat.name,
+        ts: now,
+      });
+      if (room.recentEmotes.length > 12) room.recentEmotes.shift();
+      broadcastRoom(room);
+      } else if (msg.type === 'prank') {
+      if (mySeat < 0) return;
+      const prank = String(msg.prank || '').trim();
+      if (!ALLOWED_PRANKS.has(prank)) return;
+      if (prank !== 'pee' && room.stage !== 'waiting' && room.stage !== 'showdown') return;
+
+      const rawTarget = Number.isInteger(msg.targetSeat) ? msg.targetSeat : -1;
+      let targetSeat = rawTarget;
+      let target = null;
+
+      if (prank === 'pee' && rawTarget === -1) {
+        targetSeat = -1;
+      } else {
+        if (rawTarget < 0 || rawTarget >= SEAT_COUNT || rawTarget === mySeat) return;
+        target = room.seats[rawTarget];
+        if (!target) return;
+      }
+
+      const seat = room.seats[mySeat];
+      if (!seat) return;
+
+      const now = Date.now();
+      if (seat.lastPrankAt && now - seat.lastPrankAt < PRANK_COOLDOWN_MS) return;
+      seat.lastPrankAt = now;
+
+      room.recentPranks = (room.recentPranks || []).filter((pr) => now - pr.ts < PRANK_TTL_MS);
+      room.recentPranks.push({
+        id: sanitizeText(msg.id, 48) || `prk_${now}_${randomInt(1000, 9999)}`,
+        fromSeat: mySeat,
+        toSeat: targetSeat,
+        prank,
+        ts: now,
+      });
+      if (room.recentPranks.length > 12) room.recentPranks.shift();
+
+      const labelMap = {
+        gallon: `menggetok ${target?.name} pakai galon!`,
+        sandal: `melempar sandal ke ${target?.name}!`,
+        water: `mengguyur ${target?.name} pakai air es!`,
+        pee: target ? `mengencingi ${target.name} 💦` : 'kencing 💦',
+      };
+      pushChat(room, 'Sistem', `${seat.name} ${labelMap[prank]}`);
+      broadcastRoom(room);
     } else if (msg.type === 'chat') {
       const txt = sanitizeText(msg.text, 120);
       if (txt) {

@@ -11,10 +11,14 @@ const room = buildRoom(scene);
 const furniture = buildFurniture(scene);
 const poker = createPokerSystem(scene);
 
-const player = createPlayerControls(camera, renderer.domElement, [
-  ...furniture.furnitureColliders,
-  ...poker.tableColliders,
-]);
+const player = createPlayerControls(
+  camera,
+  renderer.domElement,
+  [...furniture.furnitureColliders, ...poker.tableColliders],
+  {
+    onStep: (surface, crouching) => poker.audio.playFootstep(surface, crouching),
+  }
+);
 poker.attachPlayer(player);
 
 const clock = new THREE.Clock();
@@ -28,7 +32,7 @@ function animate() {
   player.update(delta);
   room.update(elapsed);
   furniture.update(elapsed);
-  poker.update();
+  poker.update(elapsed);
 
   renderer.render(scene, camera);
 }
